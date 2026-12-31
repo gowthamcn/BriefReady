@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ivory: #f8f7f2;
+  --color-ivory-deep: #f0eee6;
+  --color-cobalt: #2457e6;
+  --color-cobalt-dark: #1b44bb;
+  --color-cobalt-soft: #e9efff;
+  --color-orange-accent: #ffb45c;
+  --color-orange-deep: #b86200;
+  --color-orange-soft: #fff5e8;
+  --color-mint: #a8dfc8;
+  --color-mint-deep: #1e6b4f;
+  --color-mint-soft: #ebf7f1;
+  --color-sky-soft: #eaf2fe;
+  --color-butter-soft: #fef6da;
+  --color-bluegrey-soft: #eef2f6;
+  --color-slate-ink: #26364a;
+  --color-slate-muted: #526478;
+  --color-slate-subtle: #66788d;
+  --color-line-soft: #e2e6ec;
+
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --shadow-card: 0 2px 6px rgba(38, 54, 74, 0.04), 0 12px 28px -12px rgba(38, 54, 74, 0.08);
+  --shadow-card-hover: 0 4px 12px rgba(38, 54, 74, 0.06), 0 20px 38px -16px rgba(36, 87, 230, 0.14);
+  --shadow-doc-3d: 0 28px 60px -22px rgba(38, 54, 74, 0.18), 0 10px 24px -12px rgba(36, 87, 230, 0.1);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-ivory);
+    color: var(--color-slate-ink);
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: var(--color-ivory);
+    color: var(--color-slate-ink);
+    overflow-x: clip;
+  }
+
+  h1, h2, h3, h4, h5 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button, a {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid #2457e6;
+    outline-offset: 2px;
+  }
+}
+
+.scene-3d {
+  perspective: 1250px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.paper-grid {
+  background-image:
+    linear-gradient(to right, rgba(36, 87, 230, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(36, 87, 230, 0.045) 1px, transparent 1px);
+  background-size: 36px 36px;
+}
+
+.dot-surface {
+  background-image: radial-gradient(rgba(38, 54, 74, 0.09) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.brief-textarea {
+  field-sizing: content;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #26364a !important;
+  }
+  header,
+  nav,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+  .print-only-brief {
+    display: block !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+  .print-section {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
