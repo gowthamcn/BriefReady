@@ -1,4 +1,4 @@
-import { useState, useRef, type FormEvent, type ChangeEvent } from 'react';
+import { useState, useRef, useEffect, type FormEvent, type ChangeEvent } from 'react';
 import {
   UserCircle2,
   User,
@@ -27,6 +27,7 @@ import {
   logoutAllSessions,
 } from '../services/authService';
 import {
+  getNotificationPreferences,
   updateNotificationPreferences,
   updateUserProfile,
   uploadProfilePhoto,
@@ -100,7 +101,24 @@ export function SettingsPage({
     briefNotifications: true,
     securityNotifications: true,
   });
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
   const [savingNotifs, setSavingNotifs] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'notifications') return;
+    let cancelled = false;
+    setLoadingNotifs(true);
+    void getNotificationPreferences().then((res) => {
+      if (cancelled) return;
+      setLoadingNotifs(false);
+      if (res.status === 'ok' && res.data) {
+        setNotifPrefs(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab]);
 
   // Destructive confirms
   const [confirmLogoutAll, setConfirmLogoutAll] = useState(false);
@@ -659,11 +677,11 @@ export function SettingsPage({
 
               <button
                 type="button"
-                disabled={savingNotifs}
+                disabled={savingNotifs || loadingNotifs}
                 onClick={() => void handleSaveNotifications()}
                 className="inline-flex h-11 items-center rounded-xl bg-[#2457E6] px-5 text-[14px] font-semibold text-white hover:bg-[#1B44BB] disabled:opacity-60"
               >
-                {savingNotifs ? 'Saving…' : 'Save Notification Preferences'}
+                {loadingNotifs ? 'Loading…' : savingNotifs ? 'Saving…' : 'Save Notification Preferences'}
               </button>
             </section>
           )}

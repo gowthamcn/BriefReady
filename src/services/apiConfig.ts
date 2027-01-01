@@ -6,7 +6,7 @@
  * Sessions should rely on server-issued HttpOnly, Secure cookies (`credentials: 'include'`).
  */
 
-export const API_BASE_URL = (
+const rawApiBaseUrl = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
   (import.meta.env.VITE_AUTH_API_URL as string | undefined) ||
   ''
@@ -14,8 +14,39 @@ export const API_BASE_URL = (
   .trim()
   .replace(/\/+$/, '');
 
+function resolveApiBaseUrl(configured: string): string {
+  if (!configured) return '';
+  if (typeof window === 'undefined') return configured;
+
+  try {
+    const parsed = new URL(configured, window.location.origin);
+    const targetIsLoopback =
+      parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    const pageIsLoopback =
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1';
+
+    // A cloud/HTTPS preview browser can never reach a localhost backend URL
+    // (such as a stale VITE_API_BASE_URL=http://localhost:5000 secret).
+    if (targetIsLoopback && (!pageIsLoopback || window.location.protocol === 'https:')) {
+      return '';
+    }
+  } catch {
+    return '';
+  }
+
+  return configured;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl(rawApiBaseUrl);
+
+/**
+ * Defaulting to an empty string sends requests to the same-origin `/api/*`
+ * backend mounted on the running server (or Vite dev proxy). Setting
+ * `VITE_API_BASE_URL` overrides this when hosting the API on another origin.
+ */
 export function isBackendConfigured(): boolean {
-  return API_BASE_URL.length > 0;
+  return import.meta.env.VITE_DISABLE_BACKEND !== 'true';
 }
 
 export const RESEND_COOLDOWN_SECONDS = 60;

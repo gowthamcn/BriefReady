@@ -141,14 +141,26 @@ export function MyBriefsPage({
                   <div>
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
-                        <p className="text-[12px] text-[#66788D]">
-                          Created {formatDate(rec.created_at)}
-                          <span className="mx-1.5 text-[#CBD5E1]" aria-hidden="true">·</span>
-                          Updated {formatDate(rec.updated_at)}
+                        <p className="text-[12px] text-[#66788D] flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                          <span>Created {formatDate(rec.created_at)}</span>
+                          <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+                          <span>Updated {formatDate(rec.updated_at)}</span>
+                          <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+                          <span className="font-mono font-semibold text-[#526478] tabular-nums">
+                            v{rec.version_count ?? rec.current_version ?? 1}
+                          </span>
                           {rec.status && (
                             <>
-                              <span className="mx-1.5 text-[#CBD5E1]" aria-hidden="true">·</span>
-                              <span className="font-semibold text-[#2457E6]">{rec.status}</span>
+                              <span className="text-[#CBD5E1]" aria-hidden="true">·</span>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                  rec.status === 'Finalised'
+                                    ? 'bg-[#EBF7F1] text-[#1E6B4F] border border-[#A8DFC8]'
+                                    : 'bg-[#EAF2FE] text-[#2457E6]'
+                                }`}
+                              >
+                                {rec.status}
+                              </span>
                             </>
                           )}
                         </p>

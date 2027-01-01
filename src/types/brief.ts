@@ -110,7 +110,59 @@ export interface AnalysisResult {
   deliverables_checklist: DeliverableChecklistItem[];
 }
 
-export type BriefStatus = 'Draft' | 'In Review' | 'Confirmed' | 'Archived';
+export type BriefStatus = 'Draft' | 'In Review' | 'Confirmed' | 'Finalised' | 'Archived';
+
+export type RequirementStatus =
+  | 'confirmed_original'
+  | 'confirmed_client'
+  | 'pending'
+  | 'excluded';
+
+export const REQUIREMENT_STATUS_LABELS: Record<RequirementStatus, string> = {
+  confirmed_original: 'Confirmed from original request',
+  confirmed_client: 'Confirmed by client',
+  pending: 'Still pending',
+  excluded: 'Excluded from scope',
+};
+
+export interface ClientClarificationResponse {
+  question_id: string;
+  original_question: string;
+  client_response: string;
+  status: RequirementStatus;
+  notes: string;
+  updated_at: string;
+}
+
+export interface FinalisedBriefData {
+  finalised_at: string;
+  version_number: number;
+  agreed_scope: string;
+  deliverables: string;
+  exclusions: string;
+  timeline: string;
+  budget: string;
+  dependencies: string;
+  client_name: string;
+  client_approval_status: 'Pending approval' | 'Approved' | 'Approved with conditions';
+  client_approval_date: string;
+  client_comments: string;
+  unresolved_count_at_finalisation: number;
+  unresolved_items: { label: string; status: RequirementStatus }[];
+}
+
+export interface BriefVersionRecord {
+  id: string;
+  brief_id: string;
+  version_number: number;
+  label: string;
+  brief_snapshot: ProjectBriefSections;
+  checklist_snapshot: DeliverableChecklistItem[];
+  responses_snapshot: ClientClarificationResponse[];
+  finalised_snapshot: FinalisedBriefData | null;
+  is_finalised: boolean;
+  created_at: string;
+}
 
 export interface SavedBriefRecord {
   id: string;
@@ -124,6 +176,11 @@ export interface SavedBriefRecord {
   result: AnalysisResult;
   edited_brief?: ProjectBriefSections;
   checklist?: DeliverableChecklistItem[];
+  clarification_responses?: ClientClarificationResponse[];
+  finalised_brief?: FinalisedBriefData | null;
+  current_version?: number;
+  version_count?: number;
+  versions?: BriefVersionRecord[];
 }
 
 export interface ChatMessage {

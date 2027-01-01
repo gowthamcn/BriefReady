@@ -72,7 +72,9 @@ export async function sendRegistrationOtp(
     if (!res.ok) {
       return {
         status: 'error',
-        message: res.message ?? 'Unable to send the verification code. Please try again.',
+        message:
+          res.message ??
+          `Unable to send the verification code (server returned HTTP ${res.status}).`,
       };
     }
 
@@ -87,7 +89,8 @@ export async function sendRegistrationOtp(
   } catch {
     return {
       status: 'error',
-      message: 'Unable to send the verification code. Please try again.',
+      message:
+        'Could not reach the email verification service. Please check your connection and try again.',
     };
   }
 }

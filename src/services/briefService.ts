@@ -1,6 +1,9 @@
 import { ApiResponse } from '../types/auth';
 import {
+  BriefStatus,
+  ClientClarificationResponse,
   DeliverableChecklistItem,
+  FinalisedBriefData,
   ProjectBriefSections,
   SavedBriefRecord,
 } from '../types/brief';
@@ -9,7 +12,7 @@ import { apiRequest, isBackendConfigured } from './apiConfig';
 /**
  * Brief Management API boundary.
  * Never returns fabricated user records. Only authenticated user briefs from
- * the backend should populate My Briefs.
+ * the backend populate My Briefs.
  */
 export async function listUserBriefs(): Promise<ApiResponse<SavedBriefRecord[]>> {
   if (!isBackendConfigured()) {
@@ -43,12 +46,39 @@ export async function listUserBriefs(): Promise<ApiResponse<SavedBriefRecord[]>>
   }
 }
 
+export async function getUserBrief(briefId: string): Promise<ApiResponse<SavedBriefRecord>> {
+  if (!isBackendConfigured()) {
+    return {
+      status: 'not_configured',
+      message: 'Loading brief details is currently unavailable.',
+    };
+  }
+
+  try {
+    const res = await apiRequest<{ brief: SavedBriefRecord }>(
+      `/api/briefs/${encodeURIComponent(briefId)}`,
+      { method: 'GET' },
+    );
+    if (!res.ok || !res.data?.brief) {
+      return {
+        status: res.status === 401 ? 'unauthorized' : 'error',
+        message: res.message ?? 'Could not load project brief.',
+      };
+    }
+    return { status: 'ok', message: 'Brief loaded.', data: res.data.brief };
+  } catch {
+    return { status: 'error', message: 'Unable to reach briefs service.' };
+  }
+}
+
 export async function updateUserBrief(
   briefId: string,
   payload: {
     title?: string;
+    status?: BriefStatus;
     edited_brief?: ProjectBriefSections;
     checklist?: DeliverableChecklistItem[];
+    clarification_responses?: ClientClarificationResponse[];
   },
 ): Promise<ApiResponse<SavedBriefRecord>> {
   if (!isBackendConfigured()) {
@@ -75,6 +105,86 @@ export async function updateUserBrief(
     }
 
     return { status: 'ok', message: 'Brief saved.', data: res.data.brief };
+  } catch {
+    return { status: 'error', message: 'Unable to reach briefs service.' };
+  }
+}
+
+export async function saveBriefRevision(
+  briefId: string,
+  payload: {
+    label?: string;
+    edited_brief: ProjectBriefSections;
+    checklist: DeliverableChecklistItem[];
+    clarification_responses: ClientClarificationResponse[];
+  },
+): Promise<ApiResponse<SavedBriefRecord>> {
+  if (!isBackendConfigured()) {
+    return {
+      status: 'not_configured',
+      message: 'Saving brief revisions is currently unavailable.',
+    };
+  }
+
+  try {
+    const res = await apiRequest<{ brief: SavedBriefRecord }>(
+      `/api/briefs/${encodeURIComponent(briefId)}/versions`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok || !res.data?.brief) {
+      return {
+        status: res.status === 401 ? 'unauthorized' : 'error',
+        message: res.message ?? 'Could not save revision.',
+      };
+    }
+    return {
+      status: 'ok',
+      message: res.message ?? 'Revision saved.',
+      data: res.data.brief,
+    };
+  } catch {
+    return { status: 'error', message: 'Unable to reach briefs service.' };
+  }
+}
+
+export async function finaliseUserBrief(
+  briefId: string,
+  payload: {
+    edited_brief: ProjectBriefSections;
+    checklist: DeliverableChecklistItem[];
+    clarification_responses: ClientClarificationResponse[];
+    finalised_brief: Omit<FinalisedBriefData, 'finalised_at' | 'version_number' | 'unresolved_count_at_finalisation'>;
+  },
+): Promise<ApiResponse<SavedBriefRecord>> {
+  if (!isBackendConfigured()) {
+    return {
+      status: 'not_configured',
+      message: 'Finalising briefs is currently unavailable.',
+    };
+  }
+
+  try {
+    const res = await apiRequest<{ brief: SavedBriefRecord }>(
+      `/api/briefs/${encodeURIComponent(briefId)}/finalise`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    );
+    if (!res.ok || !res.data?.brief) {
+      return {
+        status: res.status === 401 ? 'unauthorized' : 'error',
+        message: res.message ?? 'Could not finalise project brief.',
+      };
+    }
+    return {
+      status: 'ok',
+      message: res.message ?? 'Project brief finalised.',
+      data: res.data.brief,
+    };
   } catch {
     return { status: 'error', message: 'Unable to reach briefs service.' };
   }

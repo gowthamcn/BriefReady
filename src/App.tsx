@@ -3,12 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'framer-motion';
 import {
   AnalysisResult,
   AppRoute,
+  BriefVersionRecord,
+  ClientClarificationResponse,
   DeliverableChecklistItem,
+  FinalisedBriefData,
   ProjectBriefSections,
   SavedBriefRecord,
   SettingsTab,
@@ -17,7 +20,14 @@ import { UserProfile } from './types/auth';
 import { isBackendConfigured } from './services/apiConfig';
 import { getCurrentSession, logoutSession } from './services/authService';
 import { analyzeProjectRequest } from './services/analysisService';
-import { listUserBriefs, softDeleteBrief, updateUserBrief } from './services/briefService';
+import {
+  finaliseUserBrief,
+  getUserBrief,
+  listUserBriefs,
+  saveBriefRevision,
+  softDeleteBrief,
+  updateUserBrief,
+} from './services/briefService';
 import {
   emptyTrash,
   listTrashBriefs,
@@ -35,7 +45,7 @@ import { HowItWorksPage } from './components/HowItWorksPage';
 import { MyBriefsPage } from './components/MyBriefsPage';
 import { RequestInput } from './components/RequestInput';
 import { AnalysisProgress } from './components/AnalysisProgress';
-import { AnalysisResults } from './components/AnalysisResults';
+import { AnalysisResults, SaveIndicatorState } from './components/AnalysisResults';
 import { AuthPage } from './components/AuthPage';
 import { SettingsPage } from './components/SettingsPage';
 import { HelpSupportPage } from './components/HelpSupportPage';
@@ -114,7 +124,27 @@ export default function App() {
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
+  // Brief persistence indicator & debounced PATCH timers
+  const [saveState, setSaveState] = useState<SaveIndicatorState>('idle');
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const fetchedBriefVersionsRef = useRef<Set<string>>(new Set());
+  const pendingPatchRef = useRef<{
+    briefId: string;
+    payload: {
+      edited_brief?: ProjectBriefSections;
+      checklist?: DeliverableChecklistItem[];
+      clarification_responses?: ClientClarificationResponse[];
+    };
+  } | null>(null);
+
   const clearSessionAndRedirectToLogin = useCallback(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingPatchRef.current = null;
+    fetchedBriefVersionsRef.current.clear();
     setUser(null);
     setBriefs([]);
     setTrashItems([]);
@@ -123,6 +153,8 @@ export default function App() {
     setPendingResult(null);
     setAnalysisError(null);
     setIsAnalyzing(false);
+    setSaveState('idle');
+    setSaveError(null);
     setDrawerOpen(false);
     setFooterTopic(null);
     setRoute('login');
@@ -211,6 +243,35 @@ export default function App() {
       active = false;
     };
   }, [user, clearSessionAndRedirectToLogin]);
+
+  // Ensure full version history is fetched whenever active brief changes on results route
+  useEffect(() => {
+    if (!user || !activeRecordId || route !== 'results' || !isBackendConfigured()) return;
+    const current = briefs.find((b) => b.id === activeRecordId);
+    if (current?.versions && current.versions.length > 0) return;
+    if (fetchedBriefVersionsRef.current.has(activeRecordId)) return;
+
+    fetchedBriefVersionsRef.current.add(activeRecordId);
+    let active = true;
+    void (async () => {
+      const res = await getUserBrief(activeRecordId);
+      if (!active) return;
+      if (res.status === 'unauthorized') {
+        clearSessionAndRedirectToLogin();
+        return;
+      }
+      if (res.status === 'ok' && res.data) {
+        const fetched = res.data;
+        setBriefs((prev) =>
+          prev.map((rec) => (rec.id === fetched.id ? fetched : rec)),
+        );
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user, activeRecordId, route, briefs, clearSessionAndRedirectToLogin]);
 
   // Guard manual hash navigation
   useEffect(() => {
@@ -317,6 +378,78 @@ export default function App() {
     setAnalysisError(res.message);
   };
 
+  const mergeBriefFromServer = useCallback((updatedRecord: SavedBriefRecord) => {
+    setBriefs((prev) =>
+      prev.map((rec) => (rec.id === updatedRecord.id ? updatedRecord : rec)),
+    );
+  }, []);
+
+  const scheduleBriefPatch = useCallback(
+    (
+      briefId: string,
+      patch: {
+        edited_brief?: ProjectBriefSections;
+        checklist?: DeliverableChecklistItem[];
+        clarification_responses?: ClientClarificationResponse[];
+      },
+      delayMs = 450,
+    ) => {
+      if (!isBackendConfigured()) return;
+
+      const existing = pendingPatchRef.current;
+      const mergedPayload =
+        existing && existing.briefId === briefId
+          ? { ...existing.payload, ...patch }
+          : { ...patch };
+
+      pendingPatchRef.current = { briefId, payload: mergedPayload };
+      setSaveState('saving');
+      setSaveError(null);
+
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+
+      saveTimerRef.current = window.setTimeout(() => {
+        const job = pendingPatchRef.current;
+        pendingPatchRef.current = null;
+        saveTimerRef.current = null;
+        if (!job) return;
+
+        void (async () => {
+          const res = await updateUserBrief(job.briefId, job.payload);
+          if (res.status === 'unauthorized') {
+            clearSessionAndRedirectToLogin();
+            return;
+          }
+          if (res.status === 'ok') {
+            setSaveState('saved');
+            setSaveError(null);
+            if (res.data) {
+              setBriefs((prev) =>
+                prev.map((rec) =>
+                  rec.id === job.briefId
+                    ? {
+                        ...rec,
+                        status: res.data?.status ?? rec.status,
+                        updated_at: res.data?.updated_at ?? rec.updated_at,
+                        current_version: res.data?.current_version ?? rec.current_version,
+                        version_count: res.data?.version_count ?? rec.version_count,
+                      }
+                    : rec,
+                ),
+              );
+            }
+          } else {
+            setSaveState('error');
+            setSaveError(res.message || 'Could not save latest changes.');
+          }
+        })();
+      }, delayMs);
+    },
+    [clearSessionAndRedirectToLogin],
+  );
+
   const handleAnalysisComplete = useCallback(() => {
     setIsAnalyzing(false);
     if (!pendingResult || !user) return;
@@ -332,15 +465,29 @@ export default function App() {
       result: pendingResult,
       edited_brief: { ...pendingResult.project_brief },
       checklist: pendingResult.deliverables_checklist.map((item) => ({ ...item })),
+      clarification_responses: [],
+      finalised_brief: null,
+      current_version: 1,
+      version_count: 1,
     };
 
-    setBriefs((prev) => [newRecord, ...prev]);
+    setSaveState('saved');
+    setSaveError(null);
+    setBriefs((prev) => [newRecord, ...prev.filter((r) => r.id !== newRecord.id)]);
     setActiveRecordId(newRecord.id);
     setPendingResult(null);
     navigate('results');
-  }, [pendingResult, user, navigate]);
 
-  const handleUpdateBrief = async (updated: ProjectBriefSections) => {
+    // Hydrate persisted SQLite brief record (including immutable Version 1 snapshot)
+    void (async () => {
+      const fetched = await getUserBrief(newRecord.id);
+      if (fetched.status === 'ok' && fetched.data) {
+        mergeBriefFromServer(fetched.data);
+      }
+    })();
+  }, [pendingResult, user, navigate, mergeBriefFromServer]);
+
+  const handleUpdateBrief = (updated: ProjectBriefSections) => {
     if (!activeRecordId) return;
     setBriefs((prev) =>
       prev.map((rec) =>
@@ -349,11 +496,10 @@ export default function App() {
           : rec,
       ),
     );
-    const res = await updateUserBrief(activeRecordId, { edited_brief: updated });
-    if (res.status === 'unauthorized') clearSessionAndRedirectToLogin();
+    scheduleBriefPatch(activeRecordId, { edited_brief: updated }, 500);
   };
 
-  const handleResetBrief = async () => {
+  const handleResetBrief = () => {
     if (!activeRecordId || !activeRecord) return;
     const original = { ...activeRecord.result.project_brief };
     setBriefs((prev) =>
@@ -363,11 +509,10 @@ export default function App() {
           : rec,
       ),
     );
-    const res = await updateUserBrief(activeRecordId, { edited_brief: original });
-    if (res.status === 'unauthorized') clearSessionAndRedirectToLogin();
+    scheduleBriefPatch(activeRecordId, { edited_brief: original }, 120);
   };
 
-  const handleUpdateChecklist = async (updated: DeliverableChecklistItem[]) => {
+  const handleUpdateChecklist = (updated: DeliverableChecklistItem[]) => {
     if (!activeRecordId) return;
     setBriefs((prev) =>
       prev.map((rec) =>
@@ -376,8 +521,147 @@ export default function App() {
           : rec,
       ),
     );
-    const res = await updateUserBrief(activeRecordId, { checklist: updated });
-    if (res.status === 'unauthorized') clearSessionAndRedirectToLogin();
+    scheduleBriefPatch(activeRecordId, { checklist: updated }, 200);
+  };
+
+  const handleUpsertClarificationResponse = (response: ClientClarificationResponse) => {
+    if (!activeRecordId || !activeRecord) return;
+    const current = activeRecord.clarification_responses ?? [];
+    const idx = current.findIndex((r) => r.question_id === response.question_id);
+    const updated =
+      idx === -1
+        ? [...current, response]
+        : current.map((r, i) => (i === idx ? response : r));
+
+    setBriefs((prev) =>
+      prev.map((rec) =>
+        rec.id === activeRecordId
+          ? {
+              ...rec,
+              clarification_responses: updated,
+              updated_at: new Date().toISOString(),
+            }
+          : rec,
+      ),
+    );
+    scheduleBriefPatch(activeRecordId, { clarification_responses: updated }, 450);
+  };
+
+  const handleApplyConfirmedToBrief = () => {
+    if (!activeRecordId || !activeRecord) return;
+    const confirmedAdditions = (activeRecord.clarification_responses ?? [])
+      .filter((r) => r.status === 'confirmed_client' && r.client_response.trim().length > 0)
+      .map((r) => `- ${r.client_response.trim()} (Confirmed by client for: ${r.original_question})`);
+
+    if (confirmedAdditions.length === 0) return;
+
+    const currentBrief = activeRecord.edited_brief ?? activeRecord.result.project_brief;
+    const header = '\n\nClient-Confirmed Clarifications:\n';
+    const baseScope = currentBrief.confirmed_scope.trim();
+    const additionsToAppend = confirmedAdditions.filter((line) => !baseScope.includes(line));
+    if (additionsToAppend.length === 0) return;
+
+    const nextScope = `${baseScope}${header}${additionsToAppend.join('\n')}`.trim();
+    handleUpdateBrief({ ...currentBrief, confirmed_scope: nextScope });
+  };
+
+  const handleSaveRevision = async (label?: string): Promise<boolean> => {
+    if (!activeRecordId || !activeRecord) return false;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingPatchRef.current = null;
+    setSaveState('saving');
+    setSaveError(null);
+
+    const res = await saveBriefRevision(activeRecordId, {
+      label,
+      edited_brief: activeRecord.edited_brief ?? activeRecord.result.project_brief,
+      checklist: activeRecord.checklist ?? activeRecord.result.deliverables_checklist,
+      clarification_responses: activeRecord.clarification_responses ?? [],
+    });
+
+    if (res.status === 'unauthorized') {
+      clearSessionAndRedirectToLogin();
+      return false;
+    }
+    if (res.status === 'ok' && res.data) {
+      mergeBriefFromServer(res.data);
+      setSaveState('saved');
+      return true;
+    }
+
+    setSaveState('error');
+    setSaveError(res.message || 'Could not save revision.');
+    return false;
+  };
+
+  const handleFinaliseBrief = async (
+    payload: Omit<
+      FinalisedBriefData,
+      'finalised_at' | 'version_number' | 'unresolved_count_at_finalisation'
+    >,
+  ): Promise<boolean> => {
+    if (!activeRecordId || !activeRecord) return false;
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingPatchRef.current = null;
+    setSaveState('saving');
+    setSaveError(null);
+
+    const res = await finaliseUserBrief(activeRecordId, {
+      edited_brief: activeRecord.edited_brief ?? activeRecord.result.project_brief,
+      checklist: activeRecord.checklist ?? activeRecord.result.deliverables_checklist,
+      clarification_responses: activeRecord.clarification_responses ?? [],
+      finalised_brief: payload,
+    });
+
+    if (res.status === 'unauthorized') {
+      clearSessionAndRedirectToLogin();
+      return false;
+    }
+    if (res.status === 'ok' && res.data) {
+      mergeBriefFromServer(res.data);
+      setSaveState('saved');
+      return true;
+    }
+
+    setSaveState('error');
+    setSaveError(res.message || 'Could not finalise project brief.');
+    return false;
+  };
+
+  const handleRestoreVersion = (version: BriefVersionRecord) => {
+    if (!activeRecordId) return;
+    const restoredBrief = { ...version.brief_snapshot };
+    const restoredChecklist = version.checklist_snapshot.map((c) => ({ ...c }));
+    const restoredResponses = version.responses_snapshot.map((r) => ({ ...r }));
+
+    setBriefs((prev) =>
+      prev.map((rec) =>
+        rec.id === activeRecordId
+          ? {
+              ...rec,
+              edited_brief: restoredBrief,
+              checklist: restoredChecklist,
+              clarification_responses: restoredResponses,
+              updated_at: new Date().toISOString(),
+            }
+          : rec,
+      ),
+    );
+    scheduleBriefPatch(
+      activeRecordId,
+      {
+        edited_brief: restoredBrief,
+        checklist: restoredChecklist,
+        clarification_responses: restoredResponses,
+      },
+      120,
+    );
   };
 
   const handleSoftDelete = async (id: string) => {
@@ -538,6 +822,8 @@ export default function App() {
                     navigate('workspace');
                   }}
                   onOpenRecord={(record) => {
+                    setSaveState('idle');
+                    setSaveError(null);
                     setActiveRecordId(record.id);
                     navigate('results');
                   }}
@@ -571,9 +857,21 @@ export default function App() {
                   result={activeRecord.result}
                   editedBrief={activeRecord.edited_brief ?? activeRecord.result.project_brief}
                   checklist={activeRecord.checklist ?? activeRecord.result.deliverables_checklist}
-                  onUpdateBrief={(u) => void handleUpdateBrief(u)}
-                  onResetBrief={() => void handleResetBrief()}
-                  onUpdateChecklist={(u) => void handleUpdateChecklist(u)}
+                  status={activeRecord.status ?? 'Draft'}
+                  versionNumber={activeRecord.current_version ?? activeRecord.version_count ?? 1}
+                  versions={activeRecord.versions ?? []}
+                  clarificationResponses={activeRecord.clarification_responses ?? []}
+                  finalisedBrief={activeRecord.finalised_brief ?? null}
+                  saveState={saveState}
+                  saveError={saveError}
+                  onUpdateBrief={handleUpdateBrief}
+                  onResetBrief={handleResetBrief}
+                  onUpdateChecklist={handleUpdateChecklist}
+                  onUpsertClarificationResponse={handleUpsertClarificationResponse}
+                  onApplyConfirmedToBrief={handleApplyConfirmedToBrief}
+                  onSaveRevision={handleSaveRevision}
+                  onFinaliseBrief={handleFinaliseBrief}
+                  onRestoreVersion={handleRestoreVersion}
                   onBackToWorkspace={() => navigate('my-briefs')}
                   onStartNewAnalysis={() => {
                     setPendingRequest('');

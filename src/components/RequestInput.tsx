@@ -9,6 +9,7 @@ interface RequestInputProps {
 }
 
 const MIN_LENGTH = 25;
+const MAX_LENGTH = 10000;
 
 export function RequestInput({
   initialValue,
@@ -21,6 +22,8 @@ export function RequestInput({
 
   const charCount = text.length;
   const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const isNearLimit = charCount >= 9000;
+  const isOverLimit = charCount > MAX_LENGTH;
 
   const handleClear = () => {
     setText('');
@@ -35,6 +38,10 @@ export function RequestInput({
     }
     if (trimmed.length < MIN_LENGTH) {
       setError(`Please enter at least ${MIN_LENGTH} characters so there is enough context to analyse.`);
+      return;
+    }
+    if (trimmed.length > MAX_LENGTH) {
+      setError(`Please shorten the request to ${MAX_LENGTH.toLocaleString()} characters or fewer.`);
       return;
     }
     setError('');
@@ -87,6 +94,7 @@ export function RequestInput({
             <textarea
               id="client-request-input"
               value={text}
+              maxLength={MAX_LENGTH}
               onChange={(e) => {
                 setText(e.target.value);
                 if (error) setError('');
@@ -94,7 +102,7 @@ export function RequestInput({
               rows={9}
               placeholder="Paste your client's original project request here..."
               className={`w-full min-h-[240px] resize-y rounded-2xl border bg-[#F8F7F2]/65 p-5 text-[15px] leading-[1.65] text-[#26364A] placeholder:text-[#7D8C9E] focus:bg-white focus:outline-none transition-colors ${
-                error
+                error || isOverLimit
                   ? 'border-[#D97706] focus:border-[#D97706]'
                   : 'border-[#DCE2EB] focus:border-[#2457E6]'
               }`}
@@ -112,8 +120,11 @@ export function RequestInput({
 
             <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-[#EEF2F6] pt-4">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-[#526478] tabular-nums">
-                <span>
-                  <strong className="font-semibold text-[#26364A]">{charCount}</strong> characters
+                <span className={isNearLimit ? 'text-[#8A4A00] font-semibold' : ''}>
+                  <strong className={isNearLimit ? 'font-bold text-[#8A4A00]' : 'font-semibold text-[#26364A]'}>
+                    {charCount.toLocaleString()}
+                  </strong>{' '}
+                  / {MAX_LENGTH.toLocaleString()} characters
                 </span>
                 <span aria-hidden="true" className="text-[#CBD5E1]">·</span>
                 <span>

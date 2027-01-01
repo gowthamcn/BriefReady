@@ -83,6 +83,39 @@ export async function uploadProfilePhoto(
   }
 }
 
+export async function getNotificationPreferences(): Promise<
+  ApiResponse<NotificationPreferences>
+> {
+  if (!isBackendConfigured()) {
+    return {
+      status: 'not_configured',
+      message: 'Notification preferences are currently unavailable.',
+    };
+  }
+
+  try {
+    const res = await apiRequest<{ preferences: NotificationPreferences }>(
+      '/api/profile/notifications',
+      { method: 'GET' },
+    );
+
+    if (!res.ok || !res.data?.preferences) {
+      return {
+        status: res.status === 401 ? 'unauthorized' : 'error',
+        message: res.message ?? 'Could not load notification preferences.',
+      };
+    }
+
+    return {
+      status: 'ok',
+      message: 'Loaded notification preferences.',
+      data: res.data.preferences,
+    };
+  } catch {
+    return { status: 'error', message: 'Unable to reach notification service.' };
+  }
+}
+
 export async function updateNotificationPreferences(
   prefs: NotificationPreferences,
 ): Promise<ApiResponse<NotificationPreferences>> {

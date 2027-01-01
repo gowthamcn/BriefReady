@@ -16,43 +16,49 @@ export function AnalysisProgress({
 }: AnalysisProgressProps) {
   const prefersReducedMotion = useReducedMotion();
   const [activeIndex, setActiveIndex] = useState(0);
-  const [stagesDone, setStagesDone] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [minDisplayDone, setMinDisplayDone] = useState(false);
 
   useEffect(() => {
-    const stepMs = prefersReducedMotion ? 160 : 500;
-    const timers: number[] = [];
-
-    ANALYSIS_STAGES.forEach((_, idx) => {
-      if (idx === 0) return;
-      timers.push(window.setTimeout(() => setActiveIndex(idx), stepMs * idx));
-    });
-
-    timers.push(
-      window.setTimeout(() => {
-        setStagesDone(true);
-      }, stepMs * ANALYSIS_STAGES.length + (prefersReducedMotion ? 80 : 320)),
+    const startMs = Date.now();
+    const minTimer = window.setTimeout(
+      () => setMinDisplayDone(true),
+      prefersReducedMotion ? 160 : 600,
     );
+    const interval = window.setInterval(() => {
+      const secs = Math.floor((Date.now() - startMs) / 1000);
+      setElapsedSec(secs);
+      // Pace stage progression realistically without ever falsely marking the final stage complete.
+      const nextStage = Math.min(
+        ANALYSIS_STAGES.length - 1,
+        Math.floor(secs / 9),
+      );
+      setActiveIndex(nextStage);
+    }, 500);
 
     return () => {
-      timers.forEach((t) => window.clearTimeout(t));
+      window.clearTimeout(minTimer);
+      window.clearInterval(interval);
     };
   }, [prefersReducedMotion]);
 
   useEffect(() => {
-    if (stagesDone && isResultReady) {
+    if (minDisplayDone && isResultReady) {
       onComplete();
     }
-  }, [stagesDone, isResultReady, onComplete]);
+  }, [minDisplayDone, isResultReady, onComplete]);
 
-  const progressPct = Math.round(((activeIndex + 1) / ANALYSIS_STAGES.length) * 100);
+  const visualProgressPct = isResultReady
+    ? 100
+    : Math.min(92, Math.round(14 + (1 - Math.exp(-elapsedSec / 28)) * 78));
 
   return (
     <div className="mx-auto max-w-[680px] px-5 sm:px-8 py-16 sm:py-24">
       <div className="rounded-[28px] bg-white border border-[#E2E6EC] p-7 sm:p-10 shadow-[0_24px_50px_-24px_rgba(38,54,74,0.18)]">
         <div className="flex items-center justify-between gap-4">
-          <p className="text-[13px] font-semibold text-[#2457E6]">Frontend Demonstration</p>
+          <p className="text-[13px] font-semibold text-[#2457E6]">Live Analysis</p>
           <span className="font-mono text-[13px] font-medium text-[#26364A] tabular-nums">
-            {progressPct}%
+            {isResultReady ? 'Complete' : `${elapsedSec}s elapsed`}
           </span>
         </div>
 
@@ -60,27 +66,29 @@ export function AnalysisProgress({
           className="mt-2 text-[26px] sm:text-[30px] font-extrabold tracking-[-0.025em] text-[#26364A]"
           style={{ fontFamily: 'var(--font-display)' }}
         >
-          Analysing your project request…
+          {isResultReady ? 'Analysis complete' : 'Analysing your project request…'}
         </h1>
         <p className="mt-2 text-[14px] leading-relaxed text-[#526478]">
-          Waiting for the BriefReady analysis API to return evidence-linked requirements and draft brief sections.
+          Deep evidence-linked analysis typically takes 30–65 seconds while Gemini extracts requirements, verifies verbatim quotes, and drafts clarification questions.
         </p>
 
-        {/* Progress bar */}
+        {/* Honest indeterminate-capped progress bar (never shows 100% until response arrives) */}
         <div className="mt-6 h-2.5 w-full overflow-hidden rounded-full bg-[#EEF2F6]">
           <motion.div
-            className="h-full rounded-full bg-[#2457E6]"
+            className={`h-full rounded-full transition-colors ${
+              isResultReady ? 'bg-[#1E6B4F]' : 'bg-[#2457E6]'
+            }`}
             initial={{ width: '12%' }}
-            animate={{ width: `${progressPct}%` }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
+            animate={{ width: `${visualProgressPct}%` }}
+            transition={{ duration: 0.45, ease: 'easeOut' }}
           />
         </div>
 
         {/* Stage list */}
         <ol className="mt-7 space-y-3">
           {ANALYSIS_STAGES.map((stage, idx) => {
-            const isDone = idx < activeIndex;
-            const isCurrent = idx === activeIndex;
+            const isDone = isResultReady || idx < activeIndex;
+            const isCurrent = !isResultReady && idx === activeIndex;
             return (
               <li
                 key={stage.id}
@@ -121,7 +129,7 @@ export function AnalysisProgress({
 
         {/* Snippet preview */}
         <div className="mt-6 rounded-xl bg-[#F8F7F2] border border-[#E8E6DC] px-4 py-3">
-          <p className="text-[11px] font-semibold text-[#66788D] mb-1">Request being staged</p>
+          <p className="text-[11px] font-semibold text-[#66788D] mb-1">Request being analysed</p>
           <p className="line-clamp-2 text-[13px] text-[#26364A] leading-relaxed">
             “{requestPreview}”
           </p>

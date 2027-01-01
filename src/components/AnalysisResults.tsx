@@ -8,10 +8,19 @@ import {
   ChevronUp,
   Info,
   X,
+  Save,
+  ShieldCheck,
+  Check,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import {
   AnalysisResult,
+  BriefStatus,
+  BriefVersionRecord,
+  ClientClarificationResponse,
   DeliverableChecklistItem,
+  FinalisedBriefData,
   ProjectBriefSections,
 } from '../types/brief';
 import { ProjectOverview } from './ProjectOverview';
@@ -22,14 +31,36 @@ import { AmbiguitySection } from './AmbiguitySection';
 import { ClarificationQuestions } from './ClarificationQuestions';
 import { EditableProjectBrief } from './EditableProjectBrief';
 import { DeliverablesChecklist } from './DeliverablesChecklist';
+import { PdfExportMenu } from './PdfExportMenu';
+import { FinaliseBriefModal } from './FinaliseBriefModal';
+import { VersionHistoryPanel } from './VersionHistoryPanel';
+
+export type SaveIndicatorState = 'idle' | 'saving' | 'saved' | 'error';
 
 interface AnalysisResultsProps {
   result: AnalysisResult;
   editedBrief: ProjectBriefSections;
   checklist: DeliverableChecklistItem[];
+  status?: BriefStatus;
+  versionNumber?: number;
+  versions?: BriefVersionRecord[];
+  clarificationResponses?: ClientClarificationResponse[];
+  finalisedBrief?: FinalisedBriefData | null;
+  saveState?: SaveIndicatorState;
+  saveError?: string | null;
   onUpdateBrief: (updated: ProjectBriefSections) => void;
   onResetBrief: () => void;
   onUpdateChecklist: (updated: DeliverableChecklistItem[]) => void;
+  onUpsertClarificationResponse?: (response: ClientClarificationResponse) => void;
+  onApplyConfirmedToBrief?: () => void;
+  onSaveRevision?: (label?: string) => Promise<boolean>;
+  onFinaliseBrief?: (
+    payload: Omit<
+      FinalisedBriefData,
+      'finalised_at' | 'version_number' | 'unresolved_count_at_finalisation'
+    >,
+  ) => Promise<boolean>;
+  onRestoreVersion?: (version: BriefVersionRecord) => void;
   onBackToWorkspace: () => void;
   onStartNewAnalysis: () => void;
 }
@@ -67,9 +98,21 @@ export function AnalysisResults({
   result,
   editedBrief,
   checklist,
+  status = 'Draft',
+  versionNumber = 1,
+  versions = [],
+  clarificationResponses = [],
+  finalisedBrief = null,
+  saveState = 'idle',
+  saveError = null,
   onUpdateBrief,
   onResetBrief,
   onUpdateChecklist,
+  onUpsertClarificationResponse,
+  onApplyConfirmedToBrief,
+  onSaveRevision,
+  onFinaliseBrief,
+  onRestoreVersion,
   onBackToWorkspace,
   onStartNewAnalysis,
 }: AnalysisResultsProps) {
@@ -81,6 +124,9 @@ export function AnalysisResults({
   }>({ phrase: null, tone: null });
   const [bucketFilter, setBucketFilter] = useState<BucketFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [finaliseOpen, setFinaliseOpen] = useState(false);
+  const [savingRevision, setSavingRevision] = useState(false);
+  const [revisionSavedNote, setRevisionSavedNote] = useState<string | null>(null);
 
   const handleHighlightEvidence = (phrase: string, tone: 'mint' | 'orange') => {
     setRequestOpen(true);
@@ -101,6 +147,18 @@ export function AnalysisResults({
   const handleJumpToBucket = (bucket: 'confirmed' | 'unclear' | 'missing') => {
     setBucketFilter(bucket);
     window.setTimeout(() => scrollToId('requirements-section'), 40);
+  };
+
+  const handleQuickSaveRevision = async () => {
+    if (!onSaveRevision || savingRevision) return;
+    setSavingRevision(true);
+    setRevisionSavedNote(null);
+    const ok = await onSaveRevision();
+    setSavingRevision(false);
+    if (ok) {
+      setRevisionSavedNote('Saved new revision snapshot.');
+      window.setTimeout(() => setRevisionSavedNote(null), 4000);
+    }
   };
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -133,6 +191,8 @@ export function AnalysisResults({
     );
   });
 
+  const isFinalised = status === 'Finalised' || Boolean(finalisedBrief);
+
   return (
     <motion.div
       initial={prefersReducedMotion ? false : { opacity: 0, y: 10 }}
@@ -142,7 +202,7 @@ export function AnalysisResults({
     >
       {/* Results Header */}
       <div className="no-print space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-5">
           <div>
             <button
               type="button"
@@ -152,23 +212,141 @@ export function AnalysisResults({
               <ArrowLeft className="h-4 w-4" />
               Back to My Briefs
             </button>
-            <h1
-              className="text-[clamp(2rem,3.4vw,2.75rem)] font-extrabold tracking-[-0.025em] leading-[1.12] text-[#26364A]"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              Requirement Analysis
-            </h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1
+                className="text-[clamp(2rem,3.4vw,2.75rem)] font-extrabold tracking-[-0.025em] leading-[1.12] text-[#26364A]"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Requirement Analysis
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-bold ${
+                  isFinalised
+                    ? 'bg-[#EBF7F1] border-[#A8DFC8] text-[#1E6B4F]'
+                    : 'bg-[#EAF2FE] border-[#CFE0FA] text-[#2457E6]'
+                }`}
+              >
+                {isFinalised && <ShieldCheck className="h-3.5 w-3.5" />}
+                {status}
+              </span>
+              <span className="rounded-lg border border-[#E2E6EC] bg-white px-2.5 py-1 font-mono text-[12px] font-bold text-[#526478] tabular-nums">
+                v{versionNumber}
+              </span>
+            </div>
+
+            {/* Subtle save status indicator */}
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-[12.5px]">
+              {saveState === 'saving' && (
+                <span className="inline-flex items-center gap-1.5 text-[#526478]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#2457E6]" />
+                  Saving changes…
+                </span>
+              )}
+              {saveState === 'saved' && (
+                <span className="inline-flex items-center gap-1 text-[#1E6B4F] font-medium">
+                  <Check className="h-3.5 w-3.5" />
+                  All changes saved
+                </span>
+              )}
+              {saveState === 'error' && (
+                <span className="inline-flex items-center gap-1 text-[#8A4A00] font-medium">
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  {saveError || 'Could not save latest changes.'}
+                </span>
+              )}
+              {revisionSavedNote && (
+                <span className="inline-flex items-center gap-1 text-[#1E6B4F] font-medium">
+                  <Check className="h-3.5 w-3.5" />
+                  {revisionSavedNote}
+                </span>
+              )}
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onStartNewAnalysis}
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#2457E6] px-5 text-[14px] font-semibold text-white shadow-[0_10px_22px_-12px_rgba(36,87,230,0.65)] hover:bg-[#1B44BB] transition-all whitespace-nowrap self-start sm:self-auto"
-          >
-            <Plus className="h-4 w-4" />
-            Start New Analysis
-          </button>
+          {/* Primary Action Toolbar */}
+          <div className="flex flex-wrap items-start gap-2.5">
+            <PdfExportMenu
+              result={result}
+              editedBrief={editedBrief}
+              checklist={checklist}
+              clarificationResponses={clarificationResponses}
+              finalisedBrief={finalisedBrief}
+              status={status}
+              versionNumber={versionNumber}
+            />
+
+            {onSaveRevision && (
+              <button
+                type="button"
+                onClick={() => void handleQuickSaveRevision()}
+                disabled={savingRevision}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#D8DEE7] bg-white px-4 text-[13.5px] font-semibold text-[#26364A] hover:border-[#2457E6]/45 hover:text-[#2457E6] disabled:opacity-55 transition-colors whitespace-nowrap"
+              >
+                {savingRevision ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                Save Revision
+              </button>
+            )}
+
+            {onFinaliseBrief && (
+              <button
+                type="button"
+                onClick={() => setFinaliseOpen(true)}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#1E6B4F] px-4 text-[13.5px] font-semibold text-white hover:bg-[#17553E] transition-colors whitespace-nowrap"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                {finalisedBrief ? 'Update Finalised Brief' : 'Finalise Project Brief'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onStartNewAnalysis}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-[#D8DEE7] bg-[#F8F7F2] px-4 text-[13.5px] font-semibold text-[#526478] hover:border-[#2457E6]/45 hover:text-[#2457E6] transition-all whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              New Analysis
+            </button>
+          </div>
         </div>
+
+        {/* Finalised Brief Summary Banner */}
+        {finalisedBrief && (
+          <div className="rounded-2xl border border-[#A8DFC8] bg-[#EBF7F1] p-5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-2 text-[14px] font-bold text-[#14533C]">
+                <ShieldCheck className="h-4 w-4" />
+                Finalised Brief Snapshot (v{finalisedBrief.version_number})
+              </p>
+              <span className="rounded-md bg-white/85 border border-[#A8DFC8] px-2.5 py-0.5 text-[12px] font-semibold text-[#1E6B4F]">
+                Approval: {finalisedBrief.client_approval_status}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[13px] text-[#14533C]">
+              <div>
+                <span className="font-bold block text-[11px] uppercase tracking-[0.04em] text-[#1E6B4F]">
+                  Client
+                </span>
+                {finalisedBrief.client_name || 'Not specified'}
+              </div>
+              <div>
+                <span className="font-bold block text-[11px] uppercase tracking-[0.04em] text-[#1E6B4F]">
+                  Budget
+                </span>
+                {finalisedBrief.budget || 'Not supplied'}
+              </div>
+              <div>
+                <span className="font-bold block text-[11px] uppercase tracking-[0.04em] text-[#1E6B4F]">
+                  Unresolved Items Carried Forward
+                </span>
+                {finalisedBrief.unresolved_count_at_finalisation}
+              </div>
+            </div>
+          </div>
+        )}
 
         {result.demo_notice && (
           <div className="flex items-start gap-2.5 rounded-2xl bg-[#EAF2FE] border border-[#CFE0FA] px-4 py-3 text-[13px] leading-relaxed text-[#26364A]">
@@ -183,7 +361,7 @@ export function AnalysisResults({
             { id: 'section-overview', label: 'Overview' },
             { id: 'requirements-section', label: 'Requirements' },
             { id: 'section-ambiguities', label: 'Ambiguities' },
-            { id: 'section-questions', label: 'Questions' },
+            { id: 'section-questions', label: 'Questions & Responses' },
             { id: 'section-brief', label: 'Project Brief' },
             { id: 'section-checklist', label: 'Checklist' },
           ].map((tab) => (
@@ -197,6 +375,15 @@ export function AnalysisResults({
             </button>
           ))}
         </div>
+
+        {/* Version History Panel */}
+        {versions.length > 0 && onRestoreVersion && (
+          <VersionHistoryPanel
+            versions={versions}
+            currentVersion={versionNumber}
+            onRestoreVersion={onRestoreVersion}
+          />
+        )}
 
         {/* Collapsible Original Request Preview with live evidence highlight */}
         <div
@@ -311,9 +498,14 @@ export function AnalysisResults({
         />
       </div>
 
-      {/* Clarification Questions */}
+      {/* Clarification Questions & Client Responses */}
       <div className="no-print scroll-mt-24">
-        <ClarificationQuestions questions={result.clarification_questions} />
+        <ClarificationQuestions
+          questions={result.clarification_questions}
+          responses={clarificationResponses}
+          onUpsertResponse={onUpsertClarificationResponse}
+          onApplyConfirmedToBrief={onApplyConfirmedToBrief}
+        />
       </div>
 
       {/* Editable Project Brief (printable) */}
@@ -331,6 +523,19 @@ export function AnalysisResults({
       <div className="no-print scroll-mt-24">
         <DeliverablesChecklist items={checklist} onChange={onUpdateChecklist} />
       </div>
+
+      {/* Finalise Brief Modal */}
+      {onFinaliseBrief && (
+        <FinaliseBriefModal
+          open={finaliseOpen}
+          onClose={() => setFinaliseOpen(false)}
+          result={result}
+          editedBrief={editedBrief}
+          clarificationResponses={clarificationResponses}
+          existingFinalised={finalisedBrief}
+          onConfirmFinalise={onFinaliseBrief}
+        />
+      )}
     </motion.div>
   );
 }
